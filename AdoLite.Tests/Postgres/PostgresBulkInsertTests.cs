@@ -16,7 +16,7 @@ namespace AdoLite.Tests.Postgres
         public PostgresBulkInsertTests()
         {
             _connectionString = Environment.GetEnvironmentVariable("ADOLITE_POSTGRES_CONNECTION")
-                                ?? "Host=localhost;Database=postgres;Username=postgres;Password=postgres;";
+                                ?? "Host=localhost;Port=5432;Database=postgres;Username=postgres;Password=007";
             try
             {
                 using var conn = new NpgsqlConnection(_connectionString);

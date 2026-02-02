@@ -10,6 +10,7 @@ A lightweight ADO.NET helper library with provider-agnostic data access, connect
 - Bulk insert helpers for all providers.
 - DI extensions for quick registration and multiple named data sources.
 - Optional logging of SQL, parameters, duration, and errors.
+- Connection resiliency with provider-aware transient detection, configurable retries (backoff + jitter), and circuit breaker guardrails.
 - Sample projects (single-DB, multi-DB, Northwind) and performance benchmarks.
 
 ## Installation
@@ -69,6 +70,16 @@ var ctxMy   = factory.Create("MySql");
 
 ## Logging
 Pass an `ILogger<DataQuery>` via DI; operations log SQL (trimmed), parameters, duration, and errors.
+
+## Diagnostics
+- ActivitySource hooks (`AdoLiteDiagnostics.ActivitySource`, name `AdoLite`) emit spans with `db.system`, `db.operation`, trimmed `db.statement`, `db.row_count`, connection open time, and status so OpenTelemetry/APM backends can pick up DB spans automatically.
+- Structured logging uses event IDs (`AdoLiteDbSuccess`/`AdoLiteDbFailure`) and includes provider, command type, elapsed, row/affected count, and trimmed SQL/params. Connection strings are never logged; statements are trimmed to reduce sensitivity.
+
+## Connection Resiliency
+- Defaults: retries enabled for reads (3 attempts, 200ms base delay, exponential backoff + jitter), writes are *not* retried unless explicitly enabled. Circuit breaker opens after 5 consecutive transient failures for 30s.
+- Configure per connection via `DatabaseConfig.Resiliency` or DI extension parameter (`AddAdoLiteDataContext(..., resiliencyOptions: new ResiliencyOptions { ... })`).
+- Provider-aware transient detection covers SQL Server, PostgreSQL, and MySQL error codes plus timeouts; you can override/disable by tweaking `ResiliencyOptions`.
+- Circuit breaker throws `CircuitBreakerOpenException` while open so callers can fail fast or surface a 503/Retry-After.
 
 ## Samples
 - `AdoLite.Sample.SqlServer`, `AdoLite.Sample.Postgres`, `AdoLite.Sample.MySql`: basic usage per provider.

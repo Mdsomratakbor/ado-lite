@@ -17,6 +17,7 @@ namespace AdoLite.Core.Base
     {
         public DatabaseProvider Provider { get; set; }
         public string ConnectionString { get; set; } = string.Empty;
+        public ResiliencyOptions? Resiliency { get; set; }
     }
 
 }

@@ -47,50 +47,53 @@ namespace AdoLite.SqlServer
         public bool SaveChanges(List<IQueryPattern> queryPatterns)
         {
             if (queryPatterns == null) throw new ArgumentNullException(nameof(queryPatterns));
-            using var connection = CreateAndOpenConnection();
-            using SqlTransaction transaction = connection.BeginTransaction();
-            var sw = Stopwatch.StartNew();
-            try
+            using var activity = StartActivity(nameof(SaveChanges), string.Join(";", queryPatterns.Select(q => q.Query)));
+            return ExecuteWrite(() =>
             {
-                using SqlCommand cmd = connection.CreateCommand();
-                cmd.Transaction = transaction;
-
-                foreach (var data in queryPatterns)
+                using var connection = CreateAndOpenConnection();
+                using SqlTransaction transaction = connection.BeginTransaction();
+                var sw = Stopwatch.StartNew();
+                try
                 {
-                    cmd.CommandText = data.Query;
-                    cmd.Parameters.Clear();
+                    using SqlCommand cmd = connection.CreateCommand();
+                    cmd.Transaction = transaction;
 
-                    if (data.Parameters != null && data.Parameters.Count > 0)
+                    foreach (var data in queryPatterns)
                     {
-                        foreach (var parameterDict in data.Parameters)
+                        cmd.CommandText = data.Query;
+                        cmd.Parameters.Clear();
+
+                        if (data.Parameters != null && data.Parameters.Count > 0)
                         {
-                            foreach (var param in parameterDict)
+                            foreach (var parameterDict in data.Parameters)
                             {
-                                object value = param.Value;
-
-                                if (value is SqlParameter sqlParam)
+                                foreach (var param in parameterDict)
                                 {
-                                    var p = cmd.Parameters.Add(sqlParam.ParameterName ?? param.Key, sqlParam.SqlDbType);
-                                    if (!string.IsNullOrWhiteSpace(sqlParam.TypeName))
-                                    {
-                                        p.TypeName = sqlParam.TypeName;
-                                    }
-                                    p.Direction = sqlParam.Direction;
-                                    p.Size = sqlParam.Size;
-                                    p.Value = sqlParam.Value ?? DBNull.Value;
-                                    continue;
-                                }
+                                    object value = param.Value;
 
-                                cmd.Parameters.AddWithValue(param.Key, value ?? DBNull.Value);
+                                    if (value is SqlParameter sqlParam)
+                                    {
+                                        var p = cmd.Parameters.Add(sqlParam.ParameterName ?? param.Key, sqlParam.SqlDbType);
+                                        if (!string.IsNullOrWhiteSpace(sqlParam.TypeName))
+                                        {
+                                            p.TypeName = sqlParam.TypeName;
+                                        }
+                                        p.Direction = sqlParam.Direction;
+                                        p.Size = sqlParam.Size;
+                                        p.Value = sqlParam.Value ?? DBNull.Value;
+                                        continue;
+                                    }
+
+                                    cmd.Parameters.AddWithValue(param.Key, value ?? DBNull.Value);
+                                }
                             }
                         }
+
+                        cmd.ExecuteNonQuery();
                     }
 
-                    cmd.ExecuteNonQuery();
-                }
-
-                transaction.Commit();
-                sw.Stop();
+                    transaction.Commit();
+                    sw.Stop();
                 _logger?.LogInformation(
                     "{Operation} executed {Count} statements in {ElapsedMs}ms | SqlBatch={@Batch}",
                     nameof(SaveChanges),
@@ -98,58 +101,78 @@ namespace AdoLite.SqlServer
                     sw.ElapsedMilliseconds,
                     queryPatterns.Select(q => TrimSqlForLog(q.Query)).ToList());
 
+                activity?.SetTag("db.operation", nameof(SaveChanges));
+                activity?.SetTag("db.statement", string.Join(";", queryPatterns.Select(q => TrimSqlForLog(q.Query))));
+                activity?.SetTag("db.row_count", queryPatterns.Count);
+                activity?.SetStatus(ActivityStatusCode.Ok);
                 return true;
             }
             catch (Exception ex)
             {
                 sw.Stop();
-                try
-                {
-                    transaction.Rollback();
-                }
-                catch (Exception rollbackEx)
-                {
-                    _logger?.LogError(rollbackEx, "Failed to rollback transaction for {Operation}", nameof(SaveChanges));
-                }
+                    try
+                    {
+                        transaction.Rollback();
+                    }
+                    catch (Exception rollbackEx)
+                    {
+                        _logger?.LogError(rollbackEx, "Failed to rollback transaction for {Operation}", nameof(SaveChanges));
+                    }
 
-                _logger?.LogError(
-                    ex,
-                    "{Operation} failed in {ElapsedMs}ms | SqlBatch={@Batch}",
+                    _logger?.LogError(
+                        ex,
+                        "{Operation} failed in {ElapsedMs}ms | SqlBatch={@Batch}",
                     nameof(SaveChanges),
                     sw.ElapsedMilliseconds,
                     queryPatterns?.Select(q => TrimSqlForLog(q.Query)).ToList());
+                activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
                 throw;
             }
+            });
         }
 
 
         public void ExecuteRawSql(string query)
         {
-            using var connection = CreateAndOpenConnection();
-            using var cmd = connection.CreateCommand();
-            cmd.CommandText = query;
-            var sw = Stopwatch.StartNew();
-            try
+            using var activity = StartActivity(nameof(ExecuteRawSql), query);
+            ExecuteWrite(() =>
             {
-                cmd.ExecuteNonQuery();
-                sw.Stop();
-                LogSuccess(nameof(ExecuteRawSql), query, null, sw.ElapsedMilliseconds, 0);
-            }
-            catch (Exception ex)
-            {
-                sw.Stop();
-                LogFailure(nameof(ExecuteRawSql), query, null, sw.ElapsedMilliseconds, ex);
-                throw;
-            }
+                using var connection = CreateAndOpenConnection();
+                using var cmd = connection.CreateCommand();
+                cmd.CommandText = query;
+                var sw = Stopwatch.StartNew();
+                try
+                {
+                    cmd.ExecuteNonQuery();
+                    sw.Stop();
+                    LogSuccess(nameof(ExecuteRawSql), query, null, sw.ElapsedMilliseconds, 0);
+                    activity?.SetStatus(ActivityStatusCode.Ok);
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    sw.Stop();
+                    LogFailure(nameof(ExecuteRawSql), query, null, sw.ElapsedMilliseconds, ex);
+                    activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+                    throw;
+                }
+            });
         }
 
 
         public void BulkInsert(string tableName, DataTable dataTable)
         {
-            using var connection = CreateAndOpenConnection();
-            using var bulkCopy = new SqlBulkCopy(connection);
-            bulkCopy.DestinationTableName = tableName;
-            bulkCopy.WriteToServer(dataTable);
+            using var activity = StartActivity(nameof(BulkInsert), tableName);
+            ExecuteWrite(() =>
+            {
+                using var connection = CreateAndOpenConnection();
+                using var bulkCopy = new SqlBulkCopy(connection);
+                bulkCopy.DestinationTableName = tableName;
+                bulkCopy.WriteToServer(dataTable);
+                activity?.SetTag("db.row_count", dataTable.Rows.Count);
+                activity?.SetStatus(ActivityStatusCode.Ok);
+                return true;
+            });
         }
 
     

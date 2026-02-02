@@ -28,33 +28,36 @@ namespace AdoLite.Postgres
         /// </summary>
         public virtual async Task<DataSet> GetDataSetAsync(string query, Dictionary<string, string> parameters = null, CancellationToken cancellationToken = default)
         {
-            var dataSet = new DataSet();
-            using var connection = CreateAndOpenConnection();
-            using var cmd = new NpgsqlCommand(query, connection);
-            AddParameters(cmd, parameters);
-
-            var sw = Stopwatch.StartNew();
-            try
+            return await ExecuteReadAsync(async () =>
             {
-                using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+                var dataSet = new DataSet();
+                using var connection = CreateAndOpenConnection();
+                using var cmd = new NpgsqlCommand(query, connection);
+                AddParameters(cmd, parameters);
 
-                do
+                var sw = Stopwatch.StartNew();
+                try
                 {
-                    var dt = new DataTable();
-                    dt.Load(reader);
-                    dataSet.Tables.Add(dt);
-                } while (!reader.IsClosed && await reader.NextResultAsync(cancellationToken));
+                    using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
 
-                sw.Stop();
-                LogSuccess(nameof(GetDataSetAsync), query, parameters, sw.ElapsedMilliseconds, dataSet.Tables.Count);
-                return dataSet;
-            }
-            catch (Exception ex)
-            {
-                sw.Stop();
-                LogFailure(nameof(GetDataSetAsync), query, parameters, sw.ElapsedMilliseconds, ex);
-                throw;
-            }
+                    do
+                    {
+                        var dt = new DataTable();
+                        dt.Load(reader);
+                        dataSet.Tables.Add(dt);
+                    } while (!reader.IsClosed && await reader.NextResultAsync(cancellationToken).ConfigureAwait(false));
+
+                    sw.Stop();
+                    LogSuccess(nameof(GetDataSetAsync), query, parameters, sw.ElapsedMilliseconds, dataSet.Tables.Count);
+                    return dataSet;
+                }
+                catch (Exception ex)
+                {
+                    sw.Stop();
+                    LogFailure(nameof(GetDataSetAsync), query, parameters, sw.ElapsedMilliseconds, ex);
+                    throw;
+                }
+            }, cancellationToken).ConfigureAwait(false);
         }
 
 
@@ -63,30 +66,33 @@ namespace AdoLite.Postgres
         /// </summary>
         public virtual async Task<DataTable> GetDataTableAsync(string query, Dictionary<string, string> parameter = null, CancellationToken cancellationToken = default)
         {
-            using var connection = CreateAndOpenConnection();
-            using var cmd = new NpgsqlCommand(query, connection);
-            AddParameters(cmd, parameter);
+            return await ExecuteReadAsync(async () =>
+            {
+                using var connection = CreateAndOpenConnection();
+                using var cmd = new NpgsqlCommand(query, connection);
+                AddParameters(cmd, parameter);
 
-            var sw = Stopwatch.StartNew();
-            try
-            {
-                using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-                var dt = new DataTable();
-                dt.Load(reader);
-                sw.Stop();
-                LogSuccess(nameof(GetDataTableAsync), query, parameter, sw.ElapsedMilliseconds, dt.Rows.Count);
-                return dt;
-            }
-            catch (OperationCanceledException)
-            {
-                throw; // Propagate cancellation
-            }
-            catch (Exception ex)
-            {
-                sw.Stop();
-                LogFailure(nameof(GetDataTableAsync), query, parameter, sw.ElapsedMilliseconds, ex);
-                throw;
-            }
+                var sw = Stopwatch.StartNew();
+                try
+                {
+                    using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                    var dt = new DataTable();
+                    dt.Load(reader);
+                    sw.Stop();
+                    LogSuccess(nameof(GetDataTableAsync), query, parameter, sw.ElapsedMilliseconds, dt.Rows.Count);
+                    return dt;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw; // Propagate cancellation
+                }
+                catch (Exception ex)
+                {
+                    sw.Stop();
+                    LogFailure(nameof(GetDataTableAsync), query, parameter, sw.ElapsedMilliseconds, ex);
+                    throw;
+                }
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -94,28 +100,31 @@ namespace AdoLite.Postgres
         /// </summary>
         public virtual async Task<T> GetSingleValueAsync<T>(string query, Dictionary<string, string> parameter = null, CancellationToken cancellationToken = default)
         {
-            using var connection = CreateAndOpenConnection();
-            using var cmd = new NpgsqlCommand(query, connection);
-            AddParameters(cmd, parameter);
+            return await ExecuteReadAsync(async () =>
+            {
+                using var connection = CreateAndOpenConnection();
+                using var cmd = new NpgsqlCommand(query, connection);
+                AddParameters(cmd, parameter);
 
-            var sw = Stopwatch.StartNew();
-            try
-            {
-                object result = await cmd.ExecuteScalarAsync(cancellationToken);
-                sw.Stop();
-                LogSuccess(nameof(GetSingleValueAsync), query, parameter, sw.ElapsedMilliseconds, result == null || result == DBNull.Value ? 0 : 1);
-                return ConvertResult<T>(result);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                sw.Stop();
-                LogFailure(nameof(GetSingleValueAsync), query, parameter, sw.ElapsedMilliseconds, ex);
-                throw;
-            }
+                var sw = Stopwatch.StartNew();
+                try
+                {
+                    object result = await cmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+                    sw.Stop();
+                    LogSuccess(nameof(GetSingleValueAsync), query, parameter, sw.ElapsedMilliseconds, result == null || result == DBNull.Value ? 0 : 1);
+                    return ConvertResult<T>(result);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    sw.Stop();
+                    LogFailure(nameof(GetSingleValueAsync), query, parameter, sw.ElapsedMilliseconds, ex);
+                    throw;
+                }
+            }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>

@@ -43,92 +43,108 @@ namespace AdoLite.MySql
         public bool SaveChanges(List<IQueryPattern> queryPatterns)
         {
             if (queryPatterns == null) throw new ArgumentNullException(nameof(queryPatterns));
-            using var connection = CreateAndOpenConnection();
-            using var transaction = connection.BeginTransaction();
-            var sw = Stopwatch.StartNew();
-            try
+            using var activity = StartActivity(nameof(SaveChanges), string.Join(";", queryPatterns.Select(q => q.Query)));
+            return ExecuteWrite(() =>
             {
-                using var cmd = connection.CreateCommand();
-                cmd.Transaction = transaction;
-
-                foreach (var data in queryPatterns)
+                using var connection = CreateAndOpenConnection();
+                using var transaction = connection.BeginTransaction();
+                var sw = Stopwatch.StartNew();
+                try
                 {
-                    cmd.CommandText = data.Query;
-                    cmd.Parameters.Clear();
+                    using var cmd = connection.CreateCommand();
+                    cmd.Transaction = transaction;
 
-                    if (data.Parameters != null && data.Parameters.Count > 0)
+                    foreach (var data in queryPatterns)
                     {
-                        foreach (var parameterDict in data.Parameters)
+                        cmd.CommandText = data.Query;
+                        cmd.Parameters.Clear();
+
+                        if (data.Parameters != null && data.Parameters.Count > 0)
                         {
-                            foreach (var param in parameterDict)
+                            foreach (var parameterDict in data.Parameters)
                             {
-                                if (param.Value is MySqlParameter myParam)
+                                foreach (var param in parameterDict)
                                 {
-                                    var p = cmd.Parameters.Add(myParam.ParameterName ?? param.Key, myParam.MySqlDbType);
-                                    p.Direction = myParam.Direction;
-                                    p.Size = myParam.Size;
-                                    p.Value = myParam.Value ?? DBNull.Value;
-                                }
-                                else
-                                {
-                                    cmd.Parameters.AddWithValue(param.Key, param.Value ?? DBNull.Value);
+                                    if (param.Value is MySqlParameter myParam)
+                                    {
+                                        var p = cmd.Parameters.Add(myParam.ParameterName ?? param.Key, myParam.MySqlDbType);
+                                        p.Direction = myParam.Direction;
+                                        p.Size = myParam.Size;
+                                        p.Value = myParam.Value ?? DBNull.Value;
+                                    }
+                                    else
+                                    {
+                                        cmd.Parameters.AddWithValue(param.Key, param.Value ?? DBNull.Value);
+                                    }
                                 }
                             }
                         }
+
+                        cmd.ExecuteNonQuery();
                     }
 
-                    cmd.ExecuteNonQuery();
+                    transaction.Commit();
+                    sw.Stop();
+                    _logger?.LogInformation(
+                        "{Operation} executed {Count} statements in {ElapsedMs}ms | SqlBatch={@Batch}",
+                        nameof(SaveChanges),
+                        queryPatterns.Count,
+                        sw.ElapsedMilliseconds,
+                        queryPatterns.Select(q => TrimSqlForLog(q.Query)).ToList());
+                    activity?.SetTag("db.operation", nameof(SaveChanges));
+                    activity?.SetTag("db.statement", string.Join(";", queryPatterns.Select(q => TrimSqlForLog(q.Query))));
+                    activity?.SetTag("db.row_count", queryPatterns.Count);
+                    activity?.SetStatus(ActivityStatusCode.Ok);
+                    return true;
                 }
-
-                transaction.Commit();
-                sw.Stop();
-                _logger?.LogInformation(
-                    "{Operation} executed {Count} statements in {ElapsedMs}ms | SqlBatch={@Batch}",
-                    nameof(SaveChanges),
-                    queryPatterns.Count,
-                    sw.ElapsedMilliseconds,
-                    queryPatterns.Select(q => TrimSqlForLog(q.Query)).ToList());
-                return true;
-            }
-            catch (Exception ex)
-            {
-                sw.Stop();
-                try
+                catch (Exception ex)
                 {
-                    transaction.Rollback();
-                }
-                catch (Exception rollbackEx)
-                {
-                    _logger?.LogError(rollbackEx, "Failed to rollback transaction for {Operation}", nameof(SaveChanges));
-                }
+                    sw.Stop();
+                    try
+                    {
+                        transaction.Rollback();
+                    }
+                    catch (Exception rollbackEx)
+                    {
+                        _logger?.LogError(rollbackEx, "Failed to rollback transaction for {Operation}", nameof(SaveChanges));
+                    }
 
-                _logger?.LogError(
-                    ex,
-                    "{Operation} failed in {ElapsedMs}ms | SqlBatch={@Batch}",
-                    nameof(SaveChanges),
-                    sw.ElapsedMilliseconds,
-                    queryPatterns?.Select(q => TrimSqlForLog(q.Query)).ToList());
-                throw;
-            }
+                    _logger?.LogError(
+                        ex,
+                        "{Operation} failed in {ElapsedMs}ms | SqlBatch={@Batch}",
+                        nameof(SaveChanges),
+                        sw.ElapsedMilliseconds,
+                        queryPatterns?.Select(q => TrimSqlForLog(q.Query)).ToList());
+                    activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+                    throw;
+                }
+            });
         }
         public void ExecuteRawSql(string query)
         {
-            using var connection = CreateAndOpenConnection();
-            using var cmd = connection.CreateCommand();
-            cmd.CommandText = query;
-            var sw = Stopwatch.StartNew();
-            try
+            using var activity = StartActivity(nameof(ExecuteRawSql), query);
+            ExecuteWrite(() =>
             {
-                cmd.ExecuteNonQuery();
-                sw.Stop();
-                LogSuccess(nameof(ExecuteRawSql), query, null, sw.ElapsedMilliseconds, 0);
-            }
-            catch (Exception ex)
-            {
-                sw.Stop();
-                LogFailure(nameof(ExecuteRawSql), query, null, sw.ElapsedMilliseconds, ex);
-                throw;
-            }
+                using var connection = CreateAndOpenConnection();
+                using var cmd = connection.CreateCommand();
+                cmd.CommandText = query;
+                var sw = Stopwatch.StartNew();
+                try
+                {
+                    cmd.ExecuteNonQuery();
+                    sw.Stop();
+                    LogSuccess(nameof(ExecuteRawSql), query, null, sw.ElapsedMilliseconds, 0);
+                    activity?.SetStatus(ActivityStatusCode.Ok);
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    sw.Stop();
+                    LogFailure(nameof(ExecuteRawSql), query, null, sw.ElapsedMilliseconds, ex);
+                    activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+                    throw;
+                }
+            });
         }
 
         public void BulkInsert(string tableName, DataTable dataTable)
@@ -136,37 +152,44 @@ namespace AdoLite.MySql
             if (string.IsNullOrWhiteSpace(tableName)) throw new ArgumentNullException(nameof(tableName));
             if (dataTable == null || dataTable.Columns.Count == 0 || dataTable.Rows.Count == 0) return;
 
-            using var connection = CreateAndOpenConnection();
-            using var transaction = connection.BeginTransaction();
-            try
+            using var activity = StartActivity(nameof(BulkInsert), tableName);
+            ExecuteWrite(() =>
             {
-                var columnNames = string.Join(", ", dataTable.Columns.Cast<DataColumn>().Select(c => c.ColumnName));
-                var paramNames = dataTable.Columns.Cast<DataColumn>().Select((c, i) => $"@p{i}");
-                var paramList = string.Join(", ", paramNames);
-                var insertSql = $"INSERT INTO {tableName} ({columnNames}) VALUES ({paramList});";
-
-                using var cmd = connection.CreateCommand();
-                cmd.Transaction = transaction;
-
-                foreach (DataRow row in dataTable.Rows)
+                using var connection = CreateAndOpenConnection();
+                using var transaction = connection.BeginTransaction();
+                try
                 {
-                    cmd.CommandText = insertSql;
-                    cmd.Parameters.Clear();
-                    for (int i = 0; i < dataTable.Columns.Count; i++)
+                    var columnNames = string.Join(", ", dataTable.Columns.Cast<DataColumn>().Select(c => c.ColumnName));
+                    var paramNames = dataTable.Columns.Cast<DataColumn>().Select((c, i) => $"@p{i}");
+                    var paramList = string.Join(", ", paramNames);
+                    var insertSql = $"INSERT INTO {tableName} ({columnNames}) VALUES ({paramList});";
+
+                    using var cmd = connection.CreateCommand();
+                    cmd.Transaction = transaction;
+
+                    foreach (DataRow row in dataTable.Rows)
                     {
-                        var value = row[i] ?? DBNull.Value;
+                        cmd.CommandText = insertSql;
+                        cmd.Parameters.Clear();
+                        for (int i = 0; i < dataTable.Columns.Count; i++)
+                        {
+                            var value = row[i] ?? DBNull.Value;
                         cmd.Parameters.AddWithValue($"@p{i}", value);
                     }
                     cmd.ExecuteNonQuery();
                 }
 
                 transaction.Commit();
+                activity?.SetTag("db.row_count", dataTable.Rows.Count);
+                activity?.SetStatus(ActivityStatusCode.Ok);
+                return true;
             }
             catch
             {
                 transaction.Rollback();
                 throw;
-            }
+                }
+            });
         }
 
         public void BulkInsert<T>(string tableName, List<T> dataList)

@@ -45,74 +45,77 @@ namespace AdoLite.MySql
             CancellationToken cancellationToken = default)
         {
             if (queryPatterns == null) throw new ArgumentNullException(nameof(queryPatterns));
-            await using var connection = CreateAndOpenConnection();
-            await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-            var sw = Stopwatch.StartNew();
-            try
+            return await ExecuteWriteAsync(async () =>
             {
-                await using var cmd = connection.CreateCommand();
-                cmd.Transaction = transaction;
-                cmd.CommandTimeout = commandTimeoutSeconds;
-
-                foreach (var data in queryPatterns)
+                await using var connection = CreateAndOpenConnection();
+                await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+                var sw = Stopwatch.StartNew();
+                try
                 {
-                    cmd.CommandText = data.Query;
-                    cmd.Parameters.Clear();
+                    await using var cmd = connection.CreateCommand();
+                    cmd.Transaction = transaction;
+                    cmd.CommandTimeout = commandTimeoutSeconds;
 
-                    if (data.Parameters != null && data.Parameters.Count > 0)
+                    foreach (var data in queryPatterns)
                     {
-                        foreach (var parameterDict in data.Parameters)
+                        cmd.CommandText = data.Query;
+                        cmd.Parameters.Clear();
+
+                        if (data.Parameters != null && data.Parameters.Count > 0)
                         {
-                            foreach (var param in parameterDict)
+                            foreach (var parameterDict in data.Parameters)
                             {
-                                if (param.Value is MySqlParameter myParam)
+                                foreach (var param in parameterDict)
                                 {
-                                    var p = cmd.Parameters.Add(myParam.ParameterName ?? param.Key, myParam.MySqlDbType);
-                                    p.Direction = myParam.Direction;
-                                    p.Size = myParam.Size;
-                                    p.Value = myParam.Value ?? DBNull.Value;
-                                }
-                                else
-                                {
-                                    cmd.Parameters.AddWithValue(param.Key, param.Value ?? DBNull.Value);
+                                    if (param.Value is MySqlParameter myParam)
+                                    {
+                                        var p = cmd.Parameters.Add(myParam.ParameterName ?? param.Key, myParam.MySqlDbType);
+                                        p.Direction = myParam.Direction;
+                                        p.Size = myParam.Size;
+                                        p.Value = myParam.Value ?? DBNull.Value;
+                                    }
+                                    else
+                                    {
+                                        cmd.Parameters.AddWithValue(param.Key, param.Value ?? DBNull.Value);
+                                    }
                                 }
                             }
                         }
+
+                        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                     }
 
-                    await cmd.ExecuteNonQueryAsync(cancellationToken);
+                    await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                    sw.Stop();
+                    _logger?.LogInformation(
+                        "{Operation} executed {Count} statements in {ElapsedMs}ms | SqlBatch={@Batch}",
+                        nameof(SaveChangesAsync),
+                        queryPatterns.Count,
+                        sw.ElapsedMilliseconds,
+                        queryPatterns.Select(q => TrimSqlForLog(q.Query)).ToList());
+                    return true;
                 }
-
-                await transaction.CommitAsync(cancellationToken);
-                sw.Stop();
-                _logger?.LogInformation(
-                    "{Operation} executed {Count} statements in {ElapsedMs}ms | SqlBatch={@Batch}",
-                    nameof(SaveChangesAsync),
-                    queryPatterns.Count,
-                    sw.ElapsedMilliseconds,
-                    queryPatterns.Select(q => TrimSqlForLog(q.Query)).ToList());
-                return true;
-            }
-            catch (Exception ex)
-            {
-                sw.Stop();
-                try
+                catch (Exception ex)
                 {
-                    await transaction.RollbackAsync(cancellationToken);
-                }
-                catch (Exception rollbackEx)
-                {
-                    _logger?.LogError(rollbackEx, "Failed to rollback transaction for {Operation}", nameof(SaveChangesAsync));
-                }
+                    sw.Stop();
+                    try
+                    {
+                        await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (Exception rollbackEx)
+                    {
+                        _logger?.LogError(rollbackEx, "Failed to rollback transaction for {Operation}", nameof(SaveChangesAsync));
+                    }
 
-                _logger?.LogError(
-                    ex,
-                    "{Operation} failed in {ElapsedMs}ms | SqlBatch={@Batch}",
-                    nameof(SaveChangesAsync),
-                    sw.ElapsedMilliseconds,
-                    queryPatterns?.Select(q => TrimSqlForLog(q.Query)).ToList());
-                throw;
-            }
+                    _logger?.LogError(
+                        ex,
+                        "{Operation} failed in {ElapsedMs}ms | SqlBatch={@Batch}",
+                        nameof(SaveChangesAsync),
+                        sw.ElapsedMilliseconds,
+                        queryPatterns?.Select(q => TrimSqlForLog(q.Query)).ToList());
+                    throw;
+                }
+            }, cancellationToken);
         }
     }
 }
