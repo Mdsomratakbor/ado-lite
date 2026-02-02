@@ -28,11 +28,13 @@ namespace AdoLite.Extension
             if (!_settings.Connections.TryGetValue(connectionKey, out var dbConfig))
                 throw new ArgumentException($"Connection key '{connectionKey}' not found in configuration.");
 
+            var resiliency = dbConfig.Resiliency ?? new ResiliencyOptions();
+
             return dbConfig.Provider switch
             {
-                DatabaseProvider.PostgreSQL => new PostgresDataContext(dbConfig.ConnectionString, _jsonServices),
-                DatabaseProvider.SqlServer => new MsSqlDataContext(dbConfig.ConnectionString, _jsonServices),
-                DatabaseProvider.MySQL => new MySqlDataContext(dbConfig.ConnectionString, _jsonServices),
+                DatabaseProvider.PostgreSQL => new PostgresDataContext(dbConfig.ConnectionString, _jsonServices, null, resiliency),
+                DatabaseProvider.SqlServer => new MsSqlDataContext(dbConfig.ConnectionString, _jsonServices, null, resiliency),
+                DatabaseProvider.MySQL => new MySqlDataContext(dbConfig.ConnectionString, _jsonServices, null, resiliency),
                 _ => throw new NotSupportedException($"Database provider '{dbConfig.Provider}' is not supported.")
             };
         }

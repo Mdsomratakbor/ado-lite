@@ -20,7 +20,8 @@ namespace AdoLite.Extension
             this IServiceCollection services,
             DatabaseProvider providerType,
             string connectionString,
-            ServiceLifetime lifetime = ServiceLifetime.Scoped)
+            ServiceLifetime lifetime = ServiceLifetime.Scoped,
+            ResiliencyOptions? resiliencyOptions = null)
         {
 
             // Register dependencies first
@@ -37,17 +38,20 @@ namespace AdoLite.Extension
                 DatabaseProvider.PostgreSQL => provider => new PostgresDataContext(
                     connectionString,
                     provider.GetRequiredService<IDataJSONServices>(),
-                    provider.GetService<ILogger<AdoLite.Postgres.DataQuery>>()
+                    provider.GetService<ILogger<AdoLite.Postgres.DataQuery>>(),
+                    resiliencyOptions
                 ),
                 DatabaseProvider.SqlServer => provider => new MsSqlDataContext(
                    connectionString,
                    provider.GetRequiredService<IDataJSONServices>(),
-                   provider.GetService<ILogger<AdoLite.SqlServer.DataQuery>>()
+                   provider.GetService<ILogger<AdoLite.SqlServer.DataQuery>>(),
+                   resiliencyOptions
                ),
                 DatabaseProvider.MySQL => provider => new MySqlDataContext(
                  connectionString,
                  provider.GetRequiredService<IDataJSONServices>(),
-                 provider.GetService<ILogger<AdoLite.MySql.DataQuery>>()
+                 provider.GetService<ILogger<AdoLite.MySql.DataQuery>>(),
+                 resiliencyOptions
              ),
                 _ => throw new NotSupportedException($"Database provider '{providerType}' is not supported.")
             };

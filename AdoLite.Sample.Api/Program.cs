@@ -2,6 +2,7 @@ using AdoLite.Core.Base;
 using AdoLite.Core.Enums;
 using AdoLite.Extension;
 using AdoLite.Core.Interfaces;
+using Microsoft.Extensions.Configuration;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -17,21 +18,30 @@ string GetConn(string key, string envVar)
     return builder.Configuration.GetConnectionString(key) ?? string.Empty;
 }
 
+ResiliencyOptions GetResiliency(string key)
+{
+    var opts = builder.Configuration.GetSection($"Resiliency:{key}").Get<ResiliencyOptions>();
+    return opts ?? new ResiliencyOptions();
+}
+
 var settings = new DatabaseSettings();
 settings.Connections["SqlServer"] = new DatabaseConfig
 {
     Provider = DatabaseProvider.SqlServer,
-    ConnectionString = GetConn("SqlServer", "ADOLITE_SQLSERVER_CONNECTION")
+    ConnectionString = GetConn("SqlServer", "ADOLITE_SQLSERVER_CONNECTION"),
+    Resiliency = GetResiliency("SqlServer")
 };
 settings.Connections["Postgres"] = new DatabaseConfig
 {
     Provider = DatabaseProvider.PostgreSQL,
-    ConnectionString = GetConn("Postgres", "ADOLITE_POSTGRES_CONNECTION")
+    ConnectionString = GetConn("Postgres", "ADOLITE_POSTGRES_CONNECTION"),
+    Resiliency = GetResiliency("Postgres")
 };
 settings.Connections["MySql"] = new DatabaseConfig
 {
     Provider = DatabaseProvider.MySQL,
-    ConnectionString = GetConn("MySql", "ADOLITE_MYSQL_CONNECTION")
+    ConnectionString = GetConn("MySql", "ADOLITE_MYSQL_CONNECTION"),
+    Resiliency = GetResiliency("MySql")
 };
 
 builder.Services.AddAdoLiteDataContexts(settings);
